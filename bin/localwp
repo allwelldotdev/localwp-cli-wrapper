@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEFAULT_LOCALWP_SSH_ENTRY=""
+LOCALWP_SSH_ENTRY_PATH="${LOCALWP_SSH_ENTRY:-$DEFAULT_LOCALWP_SSH_ENTRY}"
+PRINT_ROOT=0
+PRINT_ENV=0
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  localwp --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh <command> [args...]
+  LOCALWP_SSH_ENTRY=/path/to/.config/Local/ssh-entry/<site-id>.sh localwp <command> [args...]
+  localwp --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh
+
+What it does:
+  - Loads the current Local site environment from the specified ssh-entry script.
+  - Exposes Local's php, composer, wp, mysql, and related env vars.
+  - Changes into the site's WordPress root before running the command.
+
+Examples:
+  localwp --ssh-entry "$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" wp plugin list
+  localwp --ssh-entry "$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" composer --version
+  LOCALWP_SSH_ENTRY="$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" localwp php -v
+
+Linux example ssh-entry path:
+  ~/.config/Local/ssh-entry/rYLMOKnKH.sh
+USAGE
+}
+
+error_missing_ssh_entry() {
+  cat >&2 <<'ERR'
+Error: no Local ssh-entry script was provided.
+
+Provide it with either:
+  --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh
+or:
+  export LOCALWP_SSH_ENTRY=/path/to/.config/Local/ssh-entry/<site-id>.sh
+
+Example on Debian/Ubuntu Linux:
+  ~/.config/Local/ssh-entry/rYLMOKnKH.sh
+ERR
+  exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ssh-entry)
+      [[ $# -ge 2 ]] || { echo "Error: --ssh-entry requires a path." >&2; exit 1; }
+      LOCALWP_SSH_ENTRY_PATH="$2"
+      shift 2
+      ;;
+    --print-root)
+      PRINT_ROOT=1
+      shift
+      ;;
+    --print-env)
+      PRINT_ENV=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+[[ -n "$LOCALWP_SSH_ENTRY_PATH" ]] || error_missing_ssh_entry
+[[ -f "$LOCALWP_SSH_ENTRY_PATH" ]] || { echo "Error: ssh-entry script not found: $LOCALWP_SSH_ENTRY_PATH" >&2; exit 1; }
+[[ -r "$LOCALWP_SSH_ENTRY_PATH" ]] || { echo "Error: ssh-entry script is not readable: $LOCALWP_SSH_ENTRY_PATH" >&2; exit 1; }
+
+while IFS= read -r line; do
+  if [[ "$line" == export* ]]; then
+    eval "$line"
+  fi
+done < "$LOCALWP_SSH_ENTRY_PATH"
+
+SITE_ROOT="$(sed -n 's/^cd "\(.*\)"$/\1/p' "$LOCALWP_SSH_ENTRY_PATH" | tail -n 1)"
+[[ -n "$SITE_ROOT" ]] || { echo "Error: could not determine site root from $LOCALWP_SSH_ENTRY_PATH" >&2; exit 1; }
+
+unset NODE_ENV || true
+cd "$SITE_ROOT"
+
+if [[ "$PRINT_ROOT" -eq 1 ]]; then
+  printf '%s\n' "$SITE_ROOT"
+fi
+
+if [[ "$PRINT_ENV" -eq 1 ]]; then
+  cat <<ENVOUT
+LOCALWP_SSH_ENTRY=$LOCALWP_SSH_ENTRY_PATH
+PHPRC=${PHPRC:-}
+WP_CLI_CONFIG_PATH=${WP_CLI_CONFIG_PATH:-}
+MYSQL_HOME=${MYSQL_HOME:-}
+MAGICK_CODER_MODULE_PATH=${MAGICK_CODER_MODULE_PATH:-}
+LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}
+PATH=$PATH
+ENVOUT
+fi
+
+if [[ $# -eq 0 ]]; then
+  exec "${SHELL:-/bin/bash}" -i
+fi
+
+exec "$@"
