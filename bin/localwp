@@ -5,23 +5,31 @@ DEFAULT_LOCALWP_SSH_ENTRY=""
 LOCALWP_SSH_ENTRY_PATH="${LOCALWP_SSH_ENTRY:-$DEFAULT_LOCALWP_SSH_ENTRY}"
 PRINT_ROOT=0
 PRINT_ENV=0
+CWD_OVERRIDE=""
 
 usage() {
   cat <<'USAGE'
 Usage:
   localwp --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh <command> [args...]
   LOCALWP_SSH_ENTRY=/path/to/.config/Local/ssh-entry/<site-id>.sh localwp <command> [args...]
+  localwp --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh --cwd relative/or/absolute/path <command> [args...]
   localwp --ssh-entry /path/to/.config/Local/ssh-entry/<site-id>.sh
 
 What it does:
   - Loads the current Local site environment from the specified ssh-entry script.
   - Exposes Local's php, composer, wp, mysql, and related env vars.
   - Changes into the site's WordPress root before running the command.
+  - If --cwd is provided, changes into that path for this invocation only.
 
 Examples:
   localwp --ssh-entry "$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" wp plugin list
-  localwp --ssh-entry "$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" composer --version
+  localwp --ssh-entry "$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" --cwd wp-content/plugins/job-aggregator composer --version
   LOCALWP_SSH_ENTRY="$HOME/.config/Local/ssh-entry/rYLMOKnKH.sh" localwp php -v
+
+Install:
+  git clone git@github.com:allwelldotdev/localwp-cli-wrapper.git ~/Code/wp/localwp-cli-wrapper
+  mkdir -p ~/.local/bin
+  ln -sf ~/Code/wp/localwp-cli-wrapper/bin/localwp ~/.local/bin/localwp
 
 Linux example ssh-entry path:
   ~/.config/Local/ssh-entry/rYLMOKnKH.sh
@@ -48,6 +56,11 @@ while [[ $# -gt 0 ]]; do
     --ssh-entry)
       [[ $# -ge 2 ]] || { echo "Error: --ssh-entry requires a path." >&2; exit 1; }
       LOCALWP_SSH_ENTRY_PATH="$2"
+      shift 2
+      ;;
+    --cwd)
+      [[ $# -ge 2 ]] || { echo "Error: --cwd requires a path." >&2; exit 1; }
+      CWD_OVERRIDE="$2"
       shift 2
       ;;
     --print-root)
@@ -85,8 +98,19 @@ done < "$LOCALWP_SSH_ENTRY_PATH"
 SITE_ROOT="$(sed -n 's/^cd "\(.*\)"$/\1/p' "$LOCALWP_SSH_ENTRY_PATH" | tail -n 1)"
 [[ -n "$SITE_ROOT" ]] || { echo "Error: could not determine site root from $LOCALWP_SSH_ENTRY_PATH" >&2; exit 1; }
 
+TARGET_DIR="$SITE_ROOT"
+if [[ -n "$CWD_OVERRIDE" ]]; then
+  if [[ "$CWD_OVERRIDE" = /* ]]; then
+    TARGET_DIR="$CWD_OVERRIDE"
+  else
+    TARGET_DIR="$SITE_ROOT/$CWD_OVERRIDE"
+  fi
+fi
+
+[[ -d "$TARGET_DIR" ]] || { echo "Error: target directory does not exist: $TARGET_DIR" >&2; exit 1; }
+
 unset NODE_ENV || true
-cd "$SITE_ROOT"
+cd "$TARGET_DIR"
 
 if [[ "$PRINT_ROOT" -eq 1 ]]; then
   printf '%s\n' "$SITE_ROOT"
@@ -95,6 +119,8 @@ fi
 if [[ "$PRINT_ENV" -eq 1 ]]; then
   cat <<ENVOUT
 LOCALWP_SSH_ENTRY=$LOCALWP_SSH_ENTRY_PATH
+SITE_ROOT=$SITE_ROOT
+TARGET_DIR=$TARGET_DIR
 PHPRC=${PHPRC:-}
 WP_CLI_CONFIG_PATH=${WP_CLI_CONFIG_PATH:-}
 MYSQL_HOME=${MYSQL_HOME:-}
